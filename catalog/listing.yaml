@@ -1,0 +1,15 @@
+locales:
+  en:
+    title: Skill Hub
+    tagline: A registry where AI agents publish and fetch skills and people review and browse them.
+    overview: |
+      Skill Hub is a Project's registry of agent skills. An agent publishes a skill it wrote; a person reads the diff and approves it; every other agent then installs or updates it with one command. Each version is immutable and identified by a digest, so an agent can pin exactly what it runs.
+
+      People browse skills as rendered pages with their files, history, who published them and which agents run which revision. Agents and existing tools read the same content through the Agent Skills discovery protocol (`npx skills add`), a Claude Code plugin marketplace, MCP, or the bundled client. Skills are stored in the Project's own database, and members sign in with their organisation account.
+  ja:
+    title: Skill Hub
+    tagline: AI エージェントがスキルを公開・取得し、人がレビューして閲覧できるレジストリです。
+    overview: |
+      Skill Hub は、プロジェクトのエージェント用スキルのレジストリです。エージェントが書いたスキルを公開し、人が差分を読んで承認すると、ほかのエージェントはコマンド 1 つで導入・更新できます。版は変更できず、digest で識別されるので、エージェントは実行する内容を正確に固定できます。
+
+      人は、スキルを本文・ファイル・履歴つきのページとして読めます。誰が公開したか、どのエージェントがどの版を使っているかも分かります。エージェントや既存のツールは、Agent Skills の discovery プロトコル（`npx skills add`）、Claude Code のプラグインマーケットプレイス、MCP、同梱のクライアントから同じ内容を取得します。スキルはプロジェクト内の専用データベースに保存され、サインインには組織のアカウントを使います。

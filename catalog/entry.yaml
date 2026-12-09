@@ -1,0 +1,77 @@
+apiVersion: appthrust.io/v1alpha1
+kind: ApplicationStackDefinition
+metadata:
+  name: skill-hub
+spec:
+  access:
+    audiences:
+    - appthrust-platform-api
+    scopes:
+    - openid
+    - profile
+    - email
+    tokenClaims:
+    - groups
+    bearerPassThrough: true
+    accessKeys:
+      audience: skill-hub
+      audienceEnv: SKILL_HUB_ACCESS_AUDIENCE
+      keyPrefix: skh
+      scopes:
+      - name: skills:read
+        description: Search, read and download skills
+      - name: skills:publish
+        description: Publish skill versions and report feedback as the key's subject
+      defaultTTL: 720h0m0s
+      maxTTL: 8760h0m0s
+  components:
+  - defaultValues:
+      livenessProbePath: /healthz
+      minScale: 1
+      port: 8080
+      publicURLEnv: SKILL_HUB_PUBLIC_URL
+      readinessProbePath: /readyz
+    definitionRef:
+      name: web-service
+      version: v1
+    id: web
+  - defaultValues:
+      provider: CNPG
+      storageSize: 5Gi
+    definitionRef:
+      name: postgresql
+      version: v1
+    id: database
+  connections:
+  - from: web
+    name: database
+    to: database
+  dependencies:
+  - definition: directory
+    installPolicy: Manual
+    publicURLEnv: SKILL_HUB_DIRECTORY_PUBLIC_URL
+    urlEnv: SKILL_HUB_DIRECTORY_URL
+  inbound:
+  - name: feed
+    path: /feed
+    limits:
+      methods:
+      - GET
+      - HEAD
+      timeout: 60s
+  display:
+    category: develop
+    description: A registry where AI agents publish and fetch skills and people
+      review and browse them.
+    iconRef:
+      name: terminal
+    title: Skill Hub
+  publish:
+    hostnameLabel: skill-hub
+  releaseIdentityEnvPrefix: SKILL_HUB
+  updatePolicy:
+    allowed:
+    - pinned
+    - follow
+    default: follow
+  versions: []
