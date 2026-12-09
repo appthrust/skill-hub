@@ -24,7 +24,7 @@ export function Dialog({
   description?: ReactNode
   children?: ReactNode
   footer?: ReactNode
-  /** `lg` for editors with rows of controls (the talent editor). */
+  /** `lg` for dialogs with wide content (a feed's URL and command). */
   size?: 'md' | 'lg'
   /** Lets an open popup inside the dialog (a listbox) take Escape first: call `preventDefault()` to keep the dialog open. */
   onEscapeKeyDown?: (event: KeyboardEvent) => void

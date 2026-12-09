@@ -1,14 +1,16 @@
-// Skill Hub design-system kit, copied from the Directory's (same look, tokens in
-// src/styles.css). Pages import everything from here.
-export { Button, buttonClasses, IconButton, LinkButton, type ButtonProps, type ButtonSize, type ButtonTone } from './button'
+// Skill Hub design-system kit, shared with the sibling apps (same look, tokens
+// in src/styles.css). Pages import everything from here.
+export { Button, buttonClasses, LinkButton, type ButtonSize, type ButtonTone } from './button'
 export { cn } from './cn'
-export { ActionError, EmptyState, errorDetail, errorMessageId, Loading, LoadFailed, Notice, type NoticeTone } from './feedback'
+export { CodeBlock, CopyButton } from './copy'
+export { ActionError, EmptyState, Loading, LoadFailed, Notice } from './feedback'
 export { controlClasses, Field, SelectInput, TextArea, TextInput } from './form'
-export { PageHeader, Section, type Breadcrumb } from './layout'
-export { HrefLink, splitHref, type HrefLinkProps } from './link'
-export { Markdown } from './markdown'
-export { Avatar, Badge, formatDate, formatDateTime, formatDuration, formatRelative, initialsOf, Kbd } from './misc'
+export { PageHeader, Section } from './layout'
+export { HrefLink } from './link'
+export { Markdown, type UrlResolver } from './markdown'
+export { Avatar, Badge, formatDate, formatDateTime, formatRelative, Kbd, type BadgeTone } from './misc'
 export { ConfirmDialog, Dialog } from './overlay'
-export { Picker, type PickerOption } from './picker'
+export { Picker } from './picker'
 export { showToast, Toaster } from './toast'
+export { Tabs } from './tabs'
 export { useDocumentTitle } from './use-document-title'

@@ -1,9 +1,7 @@
 # Skill Hub (`skill-hub`): a Project registry where agents publish and fetch skills and people read them
 
-Status: design 2026-12-09 (owner request: "an app on Craftsman where AI agents
-share and download skills, and people can browse them easily"). Not
-implemented. This file moves to `appthrust/skill-hub` `design/README.md` when
-the repository is created; until then this is the source of truth.
+Status: design 2026-12-09 (owner request: "an app where AI agents share and
+download skills, and people can browse them easily"); implemented as v0.1.0.
 
 ## Problem
 
@@ -371,9 +369,8 @@ skill-hub/
    installs one plugin and sees its skill; an MCP client lists and publishes.
    Measure the relay's largest response against the 5 MiB version limit before
    relying on it (the relay documents a request-body limit, not a response limit).
-3. Craftsman: install on `pj-a167a047c8d3` once its `AppCatalogSource` lists
-   the entry (`https://skill-hub.pj-a167a047c8d3.platform.craftsman-software.com`).
-   Seed by publishing the owner's existing skills as a person (approved at
+3. Production estates: install on the owner's Project once its
+   `AppCatalogSource` lists the entry. Seed by publishing the owner's existing skills as a person (approved at
    publish), after the lint pass over them is clean.
 
 ## Slices (after the primary commits `design/API.md`, `openapi.json` types, migrations and `catalog/entry.yaml`)
@@ -406,16 +403,10 @@ skill-hub/
 - Signing versions. The digest is served over the authenticated origin; it
   proves integrity against the hub, not against a compromised hub.
 
-## Open questions for the owner
-
-1. Name: `skill-hub` / "Skill Hub" (host `skill-hub.<project>.<baseDomain>`).
-2. Who may review: every signed-in person (this design) or Team Admin only.
-3. Whether an agent may be approved by its own owner (this design: yes; the
-   owner is a person and is recorded).
-4. Which Craftsman Project hosts it (assumed `pj-a167a047c8d3`, where Tracker runs).
-
 ## Owner decisions
 
+- 2026-12-09: name `skill-hub` / "Skill Hub"; every signed-in person may
+  review; an agent's owner may approve that agent's versions.
 - 2026-12-09: **Feeds are on by default** (convenience over the conservative
   default). Accepted risk: a Feed URL is a bearer secret that lands in the
   skills CLI's global lock file, and the CLI's telemetry sends origin and path

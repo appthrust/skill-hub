@@ -3,11 +3,10 @@
 @source '../node_modules/@appthrust/app-launcher/dist';
 
 /*
- * One accent color (indigo, skill-hub's own); everything else is neutral stone.
- * Status and label colors come from the fixed palette (src/features/issues/visuals.tsx).
- * System font stack only; the app is light only, except the sprint charts, which
- * carry their own light and dark token set (`.skill-hub-chart` below).
- * Rendered Markdown uses `.skill-hub-prose` below.
+ * One accent color (indigo); everything else is neutral stone. `busy` (amber)
+ * marks what waits for a person (pending versions, warnings), `bad` (red)
+ * refusals and blocks. System font stack only; the app is light only.
+ * Rendered Markdown uses `.skill-hub-prose`, commands `.code-block` below.
  */
 @theme {
   --font-sans: system-ui, -apple-system, 'Segoe UI', 'Hiragino Sans', 'Hiragino Kaku Gothic ProN',
@@ -156,46 +155,21 @@
   }
 }
 
-/*
- * Sprint charts (src/features/sprints/charts.tsx) paint only with these tokens.
- * Light by default, built from the app tokens; any ancestor with `.dark` or
- * `data-theme="dark"` switches the chart to its dark set (lighter strokes and
- * text, darker grid and weekend bands) so every series keeps at least 3:1
- * against the surface and text 4.5:1.
- */
+/* Copyable commands (src/ui/copy.tsx): dark block, copy button in the corner. */
 @layer components {
-  .skill-hub-chart {
-    --chart-ink: var(--color-stone-700);
-    --chart-muted: var(--color-stone-500);
-    --chart-grid: var(--color-stone-200);
-    --chart-weekend: color-mix(in oklab, var(--color-stone-100) 70%, transparent);
-    --chart-surface-muted: var(--color-stone-50);
-    --chart-ideal: var(--color-stone-400);
-    --chart-scope: var(--color-stone-500);
-    --chart-remaining: var(--color-accent);
-    --chart-point: var(--color-white);
-    --chart-committed: var(--color-stone-300);
-    --chart-completed: var(--color-accent);
-    --chart-completed-ink: var(--color-accent-strong);
-    --chart-average: var(--color-accent-strong);
-    --chart-today: var(--color-busy);
-    --chart-today-ink: var(--color-busy-ink);
+  .code-block {
+    @apply relative;
   }
-  :where(.dark, [data-theme='dark']) .skill-hub-chart {
-    --chart-ink: var(--color-stone-200);
-    --chart-muted: var(--color-stone-400);
-    --chart-grid: var(--color-stone-700);
-    --chart-weekend: color-mix(in oklab, var(--color-stone-800) 70%, transparent);
-    --chart-surface-muted: var(--color-stone-800);
-    --chart-ideal: var(--color-stone-400);
-    --chart-scope: var(--color-stone-300);
-    --chart-remaining: oklch(0.74 0.13 272);
-    --chart-point: var(--color-stone-900);
-    --chart-committed: var(--color-stone-600);
-    --chart-completed: oklch(0.68 0.15 272);
-    --chart-completed-ink: oklch(0.82 0.09 272);
-    --chart-average: oklch(0.82 0.09 272);
-    --chart-today: oklch(0.8 0.15 80);
-    --chart-today-ink: oklch(0.85 0.12 80);
+  .code-block pre {
+    @apply overflow-x-auto rounded-lg bg-stone-900 px-4 pt-10 pb-3 font-mono text-[13px] leading-relaxed text-stone-100;
+  }
+  .code-block [data-copy-code] {
+    @apply absolute top-1.5 right-1.5 inline-flex h-8 items-center rounded-md border border-stone-600 bg-stone-800 px-2 font-sans text-xs font-medium text-stone-200 hover:bg-stone-700 hover:text-white;
+  }
+  .code-block [data-copy-code][data-copied] {
+    @apply border-accent-line text-white;
+  }
+  .code-block [data-code-caption] {
+    @apply pointer-events-none absolute top-3 left-4 max-w-[60%] truncate font-mono text-[11px] text-stone-400;
   }
 }

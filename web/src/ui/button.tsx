@@ -47,11 +47,6 @@ export function Button({ tone = 'secondary', size = 'md', loading = false, icon,
   )
 }
 
-/** Compact row action with an accessible name and a 40px mobile target. */
-export function IconButton({ label, size = 'sm', tone = 'ghost', className, ...rest }: Omit<ButtonProps, 'children' | 'aria-label'> & { label: string }) {
-  return <Button {...rest} aria-label={label} title={label} tone={tone} size={size} className={cn('w-10 px-0', size === 'sm' ? 'md:w-8' : 'md:w-9', className)} />
-}
-
 export type LinkButtonProps = Omit<AnchorHTMLAttributes<HTMLAnchorElement>, 'href'> & {
   tone?: ButtonTone
   size?: ButtonSize

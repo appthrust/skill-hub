@@ -53,7 +53,6 @@ func TestLintRules(t *testing.T) {
 		{"executable", "file.executable", SeverityWarn, []FileContent{{Path: "run", Executable: true, Data: []byte("exit 0")}}, true},
 		{"not-executable", "file.executable", SeverityWarn, text("#!/bin/sh\nexit 0"), false},
 		{"estate-host", "env.literal-host", SeverityWarn, text("https://dashboard.appthrust.ink/setup"), true},
-		{"craftsman-host", "env.literal-host", SeverityWarn, text("https://platform.craftsman-software.com"), true},
 		{"project-id", "env.literal-host", SeverityWarn, text("pj-0123456789ab"), true},
 		{"environment-host", "env.literal-host", SeverityWarn, text("${SKILL_HUB_URL} ${PLATFORM_PROJECT_ID}"), false},
 		{"placeholder-id", "env.literal-host", SeverityWarn, text("pj-… https://example.org"), false},

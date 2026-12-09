@@ -1,6 +1,6 @@
 import { AlertTriangle, CheckCircle2, Info, Loader2, RotateCw, XCircle } from 'lucide-react'
 import type { ReactNode } from 'react'
-import { isSkill HubError } from '../api/skill-hub'
+import { isSkillHubError } from '../api/skill-hub'
 import type { MessageId } from '../copy'
 import { useText } from '../i18n'
 import { Button } from './button'
@@ -73,7 +73,7 @@ export function Loading({ className }: { className?: string }) {
 /** A 401 cannot be fixed by retrying, so it gets the access-denied text and no retry button. */
 export function LoadFailed({ error, onRetry }: { error?: unknown; onRetry: () => void }) {
   const { t } = useText()
-  if (isSkill HubError(error) && error.status === 401) return <Notice tone="error">{t('skill-hub.common.accessDenied')}</Notice>
+  if (isSkillHubError(error) && error.status === 401) return <Notice tone="error">{t('skill-hub.common.accessDenied')}</Notice>
   const known = errorMessageId(error)
   return (
     <Notice
@@ -90,24 +90,36 @@ export function LoadFailed({ error, onRetry }: { error?: unknown; onRetry: () =>
   )
 }
 
-/** The localized explanation for a known skill-hub error, else undefined. */
-export function errorMessageId(error: unknown): MessageId | undefined {
-  if (!isSkill HubError(error)) return undefined
-  if (error.transient) return 'skill-hub.errors.transient'
-  if (error.status === 401) return 'skill-hub.common.accessDenied'
-  if (error.code === 'skill-hub_store_unavailable') return 'skill-hub.errors.storeUnavailable'
-  if (error.code === 'identity_unavailable') return 'skill-hub.errors.identityUnavailable'
-  if (error.status === 403) return 'skill-hub.errors.forbidden'
-  if (error.status === 404) return 'skill-hub.errors.notFound'
-  if (error.status === 409) return 'skill-hub.errors.conflict'
-  if (error.status === 400) return 'skill-hub.errors.invalid'
-  return undefined
+const CODE_MESSAGE: Partial<Record<string, MessageId>> = {
+  skill_hub_store_unavailable: 'skill-hub.errors.storeUnavailable',
+  identity_unavailable: 'skill-hub.errors.identityUnavailable',
+  platform_unavailable: 'skill-hub.errors.platformUnavailable',
+  feeds_disabled: 'skill-hub.errors.feedsDisabled',
+  key_subject: 'skill-hub.errors.keySubject',
+  gone: 'skill-hub.errors.gone',
+  rate_limited: 'skill-hub.errors.rateLimited',
+  invalid_request: 'skill-hub.errors.invalid',
 }
 
-/** The server's own (not localized) reason for a 400/409, which the localized summary cannot name. */
+const STATUS_MESSAGE: Partial<Record<number, MessageId>> = {
+  401: 'skill-hub.common.accessDenied',
+  403: 'skill-hub.errors.forbidden',
+  404: 'skill-hub.errors.notFound',
+  409: 'skill-hub.errors.conflict',
+  400: 'skill-hub.errors.invalid',
+}
+
+/** The localized explanation for a known Skill Hub error, else undefined. A specific code wins over its status. */
+export function errorMessageId(error: unknown): MessageId | undefined {
+  if (!isSkillHubError(error)) return undefined
+  if (error.transient) return 'skill-hub.errors.transient'
+  return CODE_MESSAGE[error.code] ?? STATUS_MESSAGE[error.status]
+}
+
+/** The server's own (not localized) reason for a 400/409, which the localized summary cannot name: the field and the message. */
 export function errorDetail(error: unknown): string | undefined {
-  if (!isSkill HubError(error) || (error.status !== 400 && error.status !== 409)) return undefined
-  return error.issues.length > 0 ? error.issues.map((issue) => (issue.path ? `${issue.path}: ${issue.message}` : issue.message)).join(' / ') : error.message
+  if (!isSkillHubError(error) || (error.status !== 400 && error.status !== 409) || !error.message) return undefined
+  return error.path ? `${error.path}: ${error.message}` : error.message
 }
 
 /** Failed mutation: the localized explanation first; the server's reason as a secondary hint for 400/409. */

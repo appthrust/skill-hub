@@ -9,6 +9,9 @@ export const controlClasses =
 /** `${id}-error` when invalid, else `${id}-hint`; Field renders those ids. */
 const describedBy = (id: string | undefined, invalid: boolean | undefined) => (id ? `${id}-${invalid ? 'error' : 'hint'}` : undefined)
 
+/** Controls fill their container unless the caller sets a width (`w-auto`, `w-40`). */
+const fullWidth = (className: string | undefined) => (className && /(^|\s)w-/.test(className) ? undefined : 'w-full')
+
 /**
  * Labelled control. The control itself gets `id`; hint and error are rendered
  * with ids `${id}-hint` / `${id}-error`, which TextInput / TextArea wire through
@@ -68,7 +71,7 @@ export function TextInput({
       ref={ref}
       aria-invalid={invalid || undefined}
       aria-describedby={describedBy(rest.id, invalid)}
-      className={cn(controlClasses, 'h-10 w-full md:h-9', className)}
+      className={cn(controlClasses, 'h-10 md:h-9', fullWidth(className), className)}
       {...rest}
     />
   )
@@ -89,7 +92,7 @@ export function TextArea({ invalid, className, ...rest }: TextareaHTMLAttributes
 /** Native select (keyboard and screen-reader behavior for free); wires hint/error like TextInput. */
 export function SelectInput({ invalid, className, children, ...rest }: SelectHTMLAttributes<HTMLSelectElement> & { invalid?: boolean }) {
   return (
-    <select aria-invalid={invalid || undefined} aria-describedby={describedBy(rest.id, invalid)} className={cn(controlClasses, 'h-10 w-full pr-8 md:h-9', className)} {...rest}>
+    <select aria-invalid={invalid || undefined} aria-describedby={describedBy(rest.id, invalid)} className={cn(controlClasses, 'h-10 pr-8 md:h-9', fullWidth(className), className)} {...rest}>
       {children}
     </select>
   )

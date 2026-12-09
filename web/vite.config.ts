@@ -34,7 +34,6 @@ export default defineConfig({
   server: {
     port: Number(process.env.SKILL_HUB_PORT ?? 5248),
     strictPort: true,
-    // `^/config$`: only the exact runtime-config route, never an SPA path that starts with "config".
-    proxy: { '/api': proxy, '/launcher': proxy, '^/config$': proxy },
+    proxy: { '/api': proxy, '/launcher': proxy },
   },
 })

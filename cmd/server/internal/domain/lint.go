@@ -18,7 +18,7 @@ var lintRules = []lintRule{
 	lintBinary,
 	matchingRule("shell.pipe-download", SeverityWarn, "Download is piped into a shell", `\b(?:curl|wget)\b[^\r\n|]*\|[ \t]*(?:(?:sudo|env)[ \t]+)?(?:/(?:usr/)?bin/)?(?:bash|sh|zsh|dash|ksh)\b`),
 	lintExecutable,
-	matchingRule("env.literal-host", SeverityWarn, "Literal estate hostname or project ID; prefer an environment value", `(?i)\b(?:(?:[a-z0-9-]+\.)*(?:appthrust\.(?:dev|ink|com)|craftsman-software\.com)\b|pj-[a-z0-9]{8,}\b)`),
+	matchingRule("env.literal-host", SeverityWarn, "Literal estate hostname or project ID; prefer an environment value", `(?i)\b(?:(?:[a-z0-9-]+\.)*appthrust\.(?:dev|ink|com)\b|pj-[a-z0-9]{8,}\b)`),
 	lintDescription,
 }
 
