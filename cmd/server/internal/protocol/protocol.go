@@ -44,22 +44,38 @@ type Mount struct {
 //	GET /llms.txt
 //
 // HEAD is answered for every GET. Anything else under the mount is 404.
-type Discovery struct{}
+type Discovery struct {
+	reader registry.Reader
+	hub    Hub
+}
 
 // NewDiscovery builds the adapter set over a reader.
-func NewDiscovery(reader registry.Reader, hub Hub) *Discovery { panic("not implemented") }
+func NewDiscovery(reader registry.Reader, hub Hub) *Discovery {
+	return &Discovery{reader: reader, hub: hub}
+}
 
 // Serve answers one request. subpath is the request path relative to the
 // mount and starts with "/".
 func (d *Discovery) Serve(w http.ResponseWriter, r *http.Request, m Mount, subpath string) {
-	panic("not implemented")
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		writeError(w, r, notFound())
+		return
+	}
+	if err := d.serve(w, r, m, subpath); err != nil {
+		writeError(w, r, err)
+	}
 }
 
 // Handles reports whether subpath is one of the discovery routes, so the API
 // can route without knowing them.
-func Handles(subpath string) bool { panic("not implemented") }
+func Handles(subpath string) bool {
+	route := parseRoute(subpath)
+	return route.kind != ""
+}
 
 // NewMCP serves MCP over Streamable HTTP (POST, stateless, JSON responses,
 // tools only) at whatever path it is mounted on. The caller is
 // registry.CallerFrom(r.Context()); a request without one is 401.
-func NewMCP(service registry.Service, hub Hub) http.Handler { panic("not implemented") }
+func NewMCP(service registry.Service, hub Hub) http.Handler {
+	return &mcpHandler{service: service}
+}

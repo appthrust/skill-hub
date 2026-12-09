@@ -1,0 +1,602 @@
+#!/usr/bin/env python3
+"""Find, install, update and publish Skill Hub skills (Python 3.9+, stdlib only)."""
+import argparse
+import datetime
+import gzip
+import hashlib
+import http.client
+import io
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+import sys
+import tarfile
+import tempfile
+import urllib.error
+import urllib.parse
+import urllib.request
+
+API = "/api/skill-hub/v1"
+DISCOVERY = "/.well-known/agent-skills/"
+MAX_FILE = 1 << 20
+MAX_TREE = 5 << 20
+MAX_FILES = 200
+MAX_RESPONSE = 8 << 20
+SKIP = {".git", "__pycache__", ".DS_Store", ".skill-hub"}
+NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*\Z")
+PATH = re.compile(r"[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*\Z")
+DIGEST = re.compile(r"sha256:[0-9a-f]{64}\Z")
+
+
+class Failure(Exception):
+    def __init__(self, code, message, exit_code=1, details=None):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+        self.exit_code = exit_code
+        self.details = details or {}
+
+
+def refuse(code, message, exit_code=1):
+    raise Failure(code, message, exit_code)
+
+
+def valid_name(name):
+    if len(name) > 64 or not NAME.fullmatch(name):
+        refuse("invalid_request", "invalid skill name", 2)
+    return name
+
+
+def qualified(value):
+    name, sep, rev = value.partition("@")
+    valid_name(name)
+    if sep and (not rev.isascii() or not rev.isdecimal() or int(rev) < 1):
+        refuse("invalid_request", "revision must be a positive integer", 2)
+    return name, int(rev) if sep else None
+
+
+def valid_path(path):
+    if len(path) > 200 or not PATH.fullmatch(path) or any(p in (".", "..") for p in path.split("/")):
+        refuse("invalid_archive", "unsafe or overlong file path")
+
+
+def tree_digest(files):
+    """files maps relative paths to (bytes, executable)."""
+    digest = hashlib.sha256()
+    for path in sorted(files):
+        data, executable = files[path]
+        digest.update((hashlib.sha256(data).hexdigest() + "  " +
+                       ("755" if executable else "644") + "  " + path + "\n").encode("ascii"))
+    return "sha256:" + digest.hexdigest()
+
+
+def check_tree(files):
+    if "SKILL.md" not in files:
+        refuse("invalid_skill", "SKILL.md is required at the tree root")
+    if len(files) > MAX_FILES or sum(len(v[0]) for v in files.values()) > MAX_TREE:
+        refuse("too_large", "skill exceeds 200 files or 5 MiB unpacked")
+
+
+def read_tree(directory, skip=False):
+    directory = Path(directory)
+    if directory.is_symlink() or not directory.is_dir():
+        refuse("invalid_skill", "skill directory is missing or is a link")
+    files = {}
+    total = 0
+
+    def visit(folder):
+        nonlocal total
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                if skip and entry.name in SKIP:
+                    continue
+                path = Path(entry.path).relative_to(directory).as_posix()
+                valid_path(path)
+                info = entry.stat(follow_symlinks=False)
+                if stat.S_ISDIR(info.st_mode):
+                    visit(entry.path)
+                elif stat.S_ISREG(info.st_mode):
+                    if len(files) >= MAX_FILES or info.st_size > MAX_FILE:
+                        refuse("too_large", "skill exceeds 200 files or 1 MiB per file")
+                    with open(entry.path, "rb") as handle:
+                        data = handle.read(MAX_FILE + 1)
+                    total += len(data)
+                    if len(data) > MAX_FILE or total > MAX_TREE:
+                        refuse("too_large", "skill exceeds file or unpacked byte limit")
+                    files[path] = (data, bool(info.st_mode & 0o111))
+                else:
+                    refuse("invalid_archive", "only regular files and directories are allowed")
+
+    visit(directory)
+    check_tree(files)
+    return files
+
+
+class BoundedTarReader:
+    """Bound decompression, including extension headers parsed inside tarfile."""
+    def __init__(self, stream):
+        self.stream = stream
+        # File data, padding, up to 100 ancestor directories per file, and PAX.
+        self.remaining = MAX_TREE + MAX_FILES * (101 * 512 + 1024) + tarfile.RECORDSIZE
+
+    def read(self, size):
+        data = self.stream.read(min(size, self.remaining + 1))
+        self.remaining -= len(data)
+        if self.remaining < 0:
+            refuse("too_large", "archive metadata exceeds the unpacking limit")
+        return data
+
+
+def unpack(payload):
+    files = {}
+    seen = set()
+    total = 0
+    try:
+        with gzip.GzipFile(fileobj=io.BytesIO(payload), mode="rb") as stream, \
+                tarfile.open(fileobj=BoundedTarReader(stream), mode="r|") as archive:
+            for member in archive:
+                path = member.name.rstrip("/") if member.isdir() else member.name
+                valid_path(path)
+                if path in seen:
+                    refuse("invalid_archive", "duplicate archive path")
+                seen.add(path)
+                # A valid 200-file tree with 200-character paths cannot need more directories.
+                if len(seen) > MAX_FILES * 101:
+                    refuse("too_large", "too many archive entries")
+                if member.isdir():
+                    if member.size:
+                        refuse("invalid_archive", "directory entry has data")
+                    continue
+                if not member.isreg():
+                    refuse("invalid_archive", "links and special files are forbidden")
+                total += member.size
+                if member.size < 0 or member.size > MAX_FILE or total > MAX_TREE or len(files) >= MAX_FILES:
+                    refuse("too_large", "archive exceeds file or unpacked byte limit")
+                with archive.extractfile(member) as source:
+                    data = source.read(MAX_FILE + 1)
+                if len(data) != member.size:
+                    refuse("invalid_archive", "truncated archive entry")
+                files[path] = (data, bool(member.mode & 0o111))
+    except (tarfile.TarError, EOFError, OSError):
+        refuse("invalid_archive", "cannot read tar.gz archive")
+    for path in seen:
+        parent = path.rpartition("/")[0]
+        while parent:
+            if parent in files:
+                refuse("invalid_archive", "file is also used as a directory")
+            parent = parent.rpartition("/")[0]
+    check_tree(files)
+    return files
+
+
+def pack(files):
+    out = io.BytesIO()
+    with gzip.GzipFile(fileobj=out, mode="wb", filename="", mtime=0) as zipped:
+        # PAX handles valid paths that cannot fit ustar's name/prefix split.
+        with tarfile.open(fileobj=zipped, mode="w", format=tarfile.PAX_FORMAT) as archive:
+            for path in sorted(files):
+                data, executable = files[path]
+                info = tarfile.TarInfo(path)
+                info.size = len(data)
+                info.mode = 0o755 if executable else 0o644
+                archive.addfile(info, io.BytesIO(data))
+    payload = out.getvalue()
+    if len(payload) > MAX_TREE:
+        refuse("too_large", "compressed upload exceeds 5 MiB")
+    return payload
+
+
+def skill_name(files):
+    try:
+        lines = files["SKILL.md"][0].decode("utf-8").splitlines()
+    except UnicodeError:
+        refuse("invalid_skill", "SKILL.md must be UTF-8")
+    if not lines or lines[0] != "---":
+        refuse("invalid_skill", "SKILL.md must start with YAML frontmatter")
+    names = []
+    closed = False
+    for line in lines[1:]:
+        if line in ("---", "..."):
+            closed = True
+            break
+        match = re.fullmatch(r"name:\s*(?:([a-z0-9-]+)|'([a-z0-9-]+)'|\"([a-z0-9-]+)\")\s*(?:#.*)?", line)
+        if match:
+            names.append(next(value for value in match.groups() if value is not None))
+    if not closed or len(names) != 1:
+        refuse("invalid_skill", "frontmatter needs one name: scalar (plain or quoted)")
+    return valid_name(names[0])
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *_args, **_kwargs):
+        return None
+
+
+def request(url, method="GET", data=None, headers=None, exchange=False):
+    req = urllib.request.Request(url, data=data, headers=headers or {}, method=method)
+    try:
+        with urllib.request.build_opener(NoRedirect).open(req, timeout=60) as response:
+            payload = response.read(MAX_RESPONSE + 1)
+            if len(payload) > MAX_RESPONSE:
+                refuse("invalid_response", "response exceeds download limit", 3)
+            return payload, response.headers
+    except urllib.error.HTTPError as error:
+        if exchange:
+            # Do not echo an issuer response: it may contain credential material.
+            refuse("exchange_failed", "Access Key exchange refused (HTTP %d)" % error.code, 3)
+        if 300 <= error.code < 400:
+            refuse("unauthenticated", "hub redirected the request; check Access Key support")
+        try:
+            body = json.loads(error.read(MAX_RESPONSE))
+            detail = body["error"]
+            raise Failure(detail["code"], detail["message"], details=detail.get("details"))
+        except (ValueError, KeyError, TypeError):
+            refuse("http_error", "hub refused the request (HTTP %d)" % error.code)
+    except (urllib.error.URLError, OSError, http.client.HTTPException, ValueError):
+        refuse("exchange_failed" if exchange else "network_error", "request failed; check URL and connectivity", 3)
+
+
+def json_body(payload):
+    try:
+        return json.loads(payload)
+    except (ValueError, UnicodeError):
+        refuse("invalid_response", "server did not return valid JSON", 3)
+
+
+def origin(value, variable):
+    parsed = urllib.parse.urlsplit(value)
+    if (parsed.scheme not in ("http", "https") or not parsed.netloc or parsed.username or
+            parsed.password or parsed.query or parsed.fragment or parsed.path not in ("", "/")):
+        refuse("invalid_request", variable + " must be an http(s) origin", 2)
+    return value.rstrip("/")
+
+
+class Hub:
+    def __init__(self):
+        self.url = origin(os.environ.get("SKILL_HUB_URL", ""), "SKILL_HUB_URL")
+        self.token = None
+
+    def assertion(self):
+        if self.token is not None:
+            return self.token
+        token = os.environ.get("SKILL_HUB_TOKEN")
+        if token:
+            self.token = token
+            return token
+        access = origin(os.environ.get("SKILL_HUB_ACCESS_URL", ""), "SKILL_HUB_ACCESS_URL")
+        path = os.environ.get("SKILL_HUB_KEY_FILE")
+        if not path:
+            agent = os.environ.get("SKILL_HUB_AGENT", "")
+            if agent and not re.fullmatch(r"[a-z][a-z0-9-]{1,30}", agent):
+                refuse("invalid_request", "SKILL_HUB_AGENT is not a valid handle", 2)
+            path = "~/.config/appthrust/skill-hub" + ("-" + agent if agent else "") + ".key"
+        try:
+            with open(os.path.expanduser(path), encoding="utf-8") as handle:
+                info = os.fstat(handle.fileno())
+                if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077:
+                    refuse("exchange_failed", "key file must be regular and owner-only (chmod 600)", 3)
+                key = handle.read(1025).strip()
+        except (OSError, UnicodeError):
+            refuse("exchange_failed", "cannot read Access Key file", 3)
+        if not key or len(key) > 256:
+            refuse("exchange_failed", "Access Key file is empty or invalid", 3)
+        payload, _ = request(access + "/api/v1/access/token", "POST", json.dumps({"key": key}).encode(),
+                             {"Content-Type": "application/json"}, exchange=True)
+        try:
+            result = json.loads(payload)
+            token = result["token"]
+            if result["audience"] != "skill-hub" or not isinstance(token, str) or token.count(".") != 2 or any(c.isspace() for c in token):
+                raise ValueError()
+        except (ValueError, KeyError, TypeError):
+            refuse("exchange_failed", "issuer returned no valid skill-hub assertion", 3)
+        self.token = token
+        return token
+
+    def get(self, path, method="GET", body=None, headers=None):
+        auth = {"Authorization": "Bearer " + self.assertion()}
+        auth.update(headers or {})
+        return request(self.url + path, method, body, auth)
+
+    def json(self, path, method="GET", body=None):
+        payload, _ = self.get(path, method, None if body is None else json.dumps(body).encode(),
+                              {"Content-Type": "application/json"} if body is not None else None)
+        return json_body(payload)
+
+    def index(self):
+        return self.json(DISCOVERY + "index.json")["skills"]
+
+
+def skills_root(explicit):
+    chosen = explicit or os.environ.get("SKILL_HUB_SKILLS_DIR")
+    if chosen:
+        return Path(chosen).expanduser().absolute()
+    candidates = [Path.home() / path for path in (".agents/skills", ".claude/skills", ".codex/skills", ".omp/agent/skills")]
+    return next((path for path in candidates if path.is_dir()), candidates[0])
+
+
+class Lock:
+    def __init__(self, root, source):
+        self.root = root
+        self.path = root / ".skill-hub" / "lock.json"
+        self.data = {"version": 1, "source": source, "skills": {}}
+        if self.path.is_symlink() or self.path.parent.is_symlink():
+            refuse("conflict", "lock directory and file must not be links")
+        if self.path.exists():
+            try:
+                self.data = json.loads(self.path.read_text(encoding="utf-8"))
+                if self.data["version"] != 1 or not isinstance(self.data["skills"], dict):
+                    raise ValueError()
+                for name, item in self.data["skills"].items():
+                    valid_name(name)
+                    if (type(item["revision"]) is not int or item["revision"] < 1 or
+                            not DIGEST.fullmatch(item["digest"]) or not isinstance(item["installedAt"], str)):
+                        raise ValueError()
+            except (ValueError, TypeError, KeyError):
+                refuse("conflict", "invalid lock file; preserve it and repair it before proceeding")
+            if self.data.get("source") != source:
+                refuse("conflict", "lock belongs to another hub; choose a separate --dir")
+
+    @property
+    def skills(self):
+        return self.data["skills"]
+
+    def record(self, name, revision, digest):
+        self.skills[name] = {"revision": revision, "digest": digest,
+                             "installedAt": datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00", "Z")}
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = None
+        try:
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=self.path.parent, delete=False) as handle:
+                temporary = Path(handle.name)
+                json.dump(self.data, handle, indent=2)
+                handle.write("\n")
+            os.replace(temporary, self.path)
+        finally:
+            if temporary is not None and temporary.exists():
+                temporary.unlink()
+
+
+def local_digest(path):
+    try:
+        return tree_digest(read_tree(path))
+    except (Failure, OSError):
+        # Missing, unreadable, oversized or unsafe local trees are never overwritten by update.
+        return None
+
+
+def install(hub, lock, name, revision=None, force=False, entry=None):
+    valid_name(name)
+    destination = lock.root / name
+    if destination.is_symlink() or (destination.exists() and not destination.is_dir()):
+        refuse("conflict", "destination is not a regular directory")
+    if destination.exists() and not force:
+        tracked = lock.skills.get(name)
+        if tracked is None:
+            refuse("conflict", "destination exists without a lock entry; use --force to replace it")
+        if local_digest(destination) != tracked["digest"]:
+            refuse("modified", "local skill has edits; preserve them or use --force")
+    archive_digest = None
+    expected_tree = None
+    stable = revision is None
+    if stable:
+        entry = entry or next((item for item in hub.index() if item["name"] == name), None)
+        if entry is None:
+            refuse("not_found", "skill has no stable version")
+        match = re.fullmatch(re.escape(name) + r"/([1-9][0-9]*)\.tar\.gz", entry["url"])
+        if entry.get("type") != "archive" or not match or not DIGEST.fullmatch(entry["digest"]):
+            refuse("invalid_response", "index contains an invalid artifact reference", 3)
+        revision = int(match.group(1))
+        archive_digest = entry["digest"]
+    else:
+        version = hub.json(API + "/skills/%s/versions/%d" % (name, revision))
+        expected_tree = version["digest"]
+        if version["skill"] != name or version["revision"] != revision:
+            refuse("invalid_response", "version response does not match the requested skill", 3)
+        for artifact in version.get("artifacts", []):
+            if artifact["format"] == "agentskills-tar":
+                archive_digest = "sha256:" + artifact["sha256"]
+    payload, headers = hub.get(DISCOVERY + "%s/%d.tar.gz" % (name, revision))
+    if archive_digest and "sha256:" + hashlib.sha256(payload).hexdigest() != archive_digest:
+        refuse("digest_mismatch", "archive sha256 does not match the hub index/version")
+    files = unpack(payload)
+    digest = tree_digest(files)
+    if digest != headers.get("Skill-Hub-Digest") or (expected_tree and digest != expected_tree):
+        refuse("digest_mismatch", "unpacked tree does not match Skill-Hub-Digest/version")
+    if headers.get("Skill-Hub-Revision") != str(revision) or (stable and headers.get("Skill-Hub-Review") != "approved"):
+        refuse("invalid_response", "artifact revision or review state changed", 3)
+    if skill_name(files) != name:
+        refuse("invalid_skill", "archive frontmatter name differs from the requested skill")
+    lock.root.mkdir(parents=True, exist_ok=True)
+    # Both renames stay on one filesystem. Keep the old tree until the lock is saved.
+    with tempfile.TemporaryDirectory(prefix=".skillhub-", dir=lock.root) as temporary:
+        staging = Path(temporary) / "new"
+        previous = Path(temporary) / "old"
+        staging.mkdir()
+        for path, (data, executable) in files.items():
+            target = staging / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+            target.chmod(0o755 if executable else 0o644)
+        had_previous = destination.exists()
+        if had_previous:
+            os.rename(destination, previous)
+        try:
+            os.rename(staging, destination)
+            lock.record(name, revision, digest)
+        except OSError:
+            if destination.exists():
+                shutil.rmtree(destination)
+            if had_previous:
+                os.rename(previous, destination)
+            raise
+    print("%s@%d %s" % (name, revision, digest))
+
+
+def statuses(hub, lock, names=None):
+    rows = []
+    for name in names if names is not None else sorted(lock.skills):
+        valid_name(name)
+        if name not in lock.skills:
+            refuse("not_found", "skill is not in the lock: " + name)
+        item = lock.skills[name]
+        row = {"name": name, "revision": item["revision"], "digest": item["digest"], "stable": None, "state": "unknown"}
+        local = local_digest(lock.root / name)
+        if local != item["digest"]:
+            row["state"] = "modified"
+            rows.append(row)
+            continue
+        try:
+            skill = hub.json(API + "/skills/" + name)
+            version = hub.json(API + "/skills/%s/versions/%d" % (name, item["revision"]))
+        except Failure as error:
+            if error.code not in ("not_found", "gone"):
+                raise
+            if error.code == "gone" and error.details.get("state") == "yanked":
+                row["state"] = "yanked"
+            rows.append(row)
+            continue
+        row["stable"] = skill["stable"]
+        state = version["review"]["state"]
+        if version["digest"] != item["digest"]:
+            row["state"] = "unknown"
+        elif state == "yanked":
+            row["state"] = "yanked"
+        elif state == "rejected" or skill["status"] == "archived":
+            row["state"] = "unknown"
+        elif skill["status"] == "deprecated":
+            row["state"] = "deprecated"
+        elif skill["stable"] and skill["stable"]["revision"] > item["revision"]:
+            row["state"] = "behind"
+        else:
+            row["state"] = "current"
+        rows.append(row)
+    return rows
+
+
+def publish(hub, lock, directory, note):
+    directory = Path(directory).expanduser().absolute()
+    files = read_tree(directory, skip=True)
+    name = skill_name(files)
+    digest = tree_digest(files)
+    if len(note.encode("utf-8")) > 2048:
+        refuse("invalid_request", "note exceeds 2048 bytes", 2)
+    path = API + "/skills/" + name + "/versions"
+    if name in lock.skills:
+        path += "?parent=" + str(lock.skills[name]["revision"])
+    payload, _ = hub.get(path, "POST", pack(files), {"Content-Type": "application/gzip", "Skill-Hub-Note": urllib.parse.quote(note, safe="")})
+    version = json_body(payload)
+    if version["digest"] != digest or version["skill"] != name:
+        refuse("digest_mismatch", "published version does not match the submitted tree")
+    if directory.resolve() == (lock.root / name).resolve() and local_digest(directory) == digest:
+        lock.record(name, version["revision"], digest)
+    print("%s@%d %s %s" % (name, version["revision"], digest, version["review"]["state"]))
+
+
+def parser():
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--dir", default=argparse.SUPPRESS, help="skills root (otherwise SKILL_HUB_SKILLS_DIR or an existing agent root)")
+    result = argparse.ArgumentParser(description=__doc__, parents=[common])
+    commands = result.add_subparsers(dest="command", required=True)
+    register = commands.add_parser("register", parents=[common])
+    register.add_argument("--name", required=True)
+    register.add_argument("--owner-sub", required=True)
+    register.add_argument("--description", default="")
+    search = commands.add_parser("search", parents=[common])
+    search.add_argument("words", nargs="*")
+    show = commands.add_parser("show", parents=[common])
+    show.add_argument("name")
+    add = commands.add_parser("install", parents=[common])
+    add.add_argument("name")
+    add.add_argument("--force", action="store_true")
+    status = commands.add_parser("status", parents=[common])
+    status.add_argument("--json", action="store_true")
+    update = commands.add_parser("update", parents=[common])
+    update.add_argument("names", nargs="*")
+    pub = commands.add_parser("publish", parents=[common])
+    pub.add_argument("directory")
+    pub.add_argument("--note", default="")
+    feedback = commands.add_parser("feedback", parents=[common])
+    feedback.add_argument("name")
+    feedback.add_argument("outcome", choices=["worked", "failed"])
+    feedback.add_argument("--note", default="")
+    commands.add_parser("headers", parents=[common])
+    export = commands.add_parser("export", parents=[common])
+    export.add_argument("directory")
+    export.add_argument("names", nargs="*")
+    export.add_argument("--force", action="store_true")
+    return result
+
+
+def main():
+    args = parser().parse_args()
+    hub = Hub()
+    if args.command == "headers":
+        print(json.dumps({"Authorization": "Bearer " + hub.assertion()}, separators=(",", ":")))
+    elif args.command == "register":
+        agent = hub.json(API + "/agents/register", "POST", {"name": args.name, "ownerSub": args.owner_sub, "description": args.description})
+        print("%s %s" % (agent["handle"], agent["id"]))
+    elif args.command == "search":
+        words = [word.casefold() for word in args.words]
+        for item in hub.index():
+            if all(word in (item["name"] + " " + item["description"]).casefold() for word in words):
+                print(item["name"] + "\t" + item["description"])
+    elif args.command == "show":
+        name, revision = qualified(args.name)
+        path = DISCOVERY + name + "/SKILL.md" + ("?rev=%d" % revision if revision else "")
+        payload, _ = hub.get(path)
+        sys.stdout.buffer.write(payload)
+    else:
+        root = skills_root(args.directory if args.command == "export" else getattr(args, "dir", None))
+        lock = Lock(root, hub.url)
+        if args.command == "install":
+            install(hub, lock, *qualified(args.name), force=args.force)
+        elif args.command in ("status", "update"):
+            rows = statuses(hub, lock, (args.names or None) if args.command == "update" else None)
+            if args.command == "status" and args.json:
+                print(json.dumps({"skills": rows}, separators=(",", ":")))
+            else:
+                for row in rows:
+                    stable = row["stable"]
+                    if args.command == "update" and row["state"] not in ("modified", "unknown") and stable and stable["revision"] > row["revision"]:
+                        install(hub, lock, row["name"])
+                    else:
+                        print("%s@%d %s" % (row["name"], row["revision"], row["state"]))
+        elif args.command == "publish":
+            publish(hub, lock, args.directory, args.note)
+        elif args.command == "feedback":
+            name = valid_name(args.name)
+            if name not in lock.skills:
+                refuse("invalid_request", "install the skill before reporting feedback", 2)
+            result = hub.json(API + "/skills/" + name + "/feedback", "PUT",
+                              {"revision": lock.skills[name]["revision"], "outcome": args.outcome, "note": args.note})
+            print("%s@%d %s" % (name, result["revision"], result["outcome"]))
+        elif args.command == "export":
+            entries = {entry["name"]: entry for entry in hub.index()}
+            for name in args.names or sorted(entries):
+                valid_name(name)
+                if name not in entries:
+                    refuse("not_found", "skill has no stable version: " + name)
+                install(hub, lock, name, force=args.force, entry=entries[name])
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Failure as error:
+        print(error.code + ": " + error.message, file=sys.stderr)
+        if error.code == "stale_base":
+            latest = error.details.get("latest")
+            print("newer revision: " + (str(latest["revision"]) if latest else "none"), file=sys.stderr)
+        elif error.code == "lint_blocked":
+            for finding in error.details.get("findings", []):
+                print("%s:%s %s %s" % (finding["path"], finding["line"], finding["rule"], finding["message"]), file=sys.stderr)
+        sys.exit(error.exit_code)
+    except OSError as error:
+        print("local_error: " + (error.strerror or "local filesystem operation failed"), file=sys.stderr)
+        sys.exit(1)
+    except (KeyError, TypeError, ValueError, UnicodeError):
+        print("invalid_response: malformed hub response or lock data", file=sys.stderr)
+        sys.exit(3)

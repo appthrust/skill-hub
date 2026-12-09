@@ -16,7 +16,7 @@ wins for rules.
   `{ "error": { "code": string, "message": string, "details"?: object } }`.
 - Mutating JSON routes accept `Idempotency-Key` (Tracker's rule: same key and
   same body replays the stored response; same key and another body is 409
-  `conflict`). The publish route is idempotent by digest and ignores the header.
+  `conflict`). The publish route is idempotent by digest and ignores the header. `POST /feeds` and `POST /agents/register` ignore it too: a feed URL is returned once and never stored, so a retried create makes a second feed.
 - Every route needs an authenticated caller unless stated. A request without a
   valid bearer is 401 `unauthenticated`.
 
@@ -46,7 +46,7 @@ people table (subject, display name), so an agent can name them as owner.
 | 404 | `not_found` | unknown skill, version, file, agent, feed; a feed token that is unknown, revoked or expired (no details) | |
 | 409 | `name_taken` | reserved or archived name | |
 | 409 | `stale_base` | `parent` is not the highest non-rejected revision | `{ "latest": VersionRef \| null }` |
-| 409 | `conflict` | invalid state transition; duplicate handle; idempotency mismatch | |
+| 409 | `conflict` | invalid state transition; duplicate handle; idempotency mismatch; published content equals an existing version other than the parent | `{ "existing"?: VersionRef }` |
 | 409 | `feeds_disabled` | feed route while the workspace disables feeds | |
 | 410 | `gone` | a rejected or yanked version was named explicitly | `{ "state": "rejected" \| "yanked", "comment": string }` |
 | 413 | `too_large` | upload exceeds a limit | `{ "limit": string }` |

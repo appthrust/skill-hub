@@ -444,3 +444,18 @@ Recorded when the shared contracts were written; the contract files win.
   maintainer change can be validated (Tracker's rule).
 - Wire shapes: [`API.md`](API.md). Go contract:
   `cmd/server/internal/domain/types.go`, `registry/registry.go`.
+- A file path must also be representable in a ustar header, because the
+  `agentskills-tar` artifact is read by clients that ignore PAX records: the
+  path is at most 100 bytes, or it has a `/` at byte index `i ≤ 155` with at
+  most 100 bytes after it. `domain.ValidPath` and the upload reader enforce
+  it (`invalid_archive`), so every accepted tree can be packaged.
+- A digest names one version per skill. Publishing content equal to an
+  existing version other than the parent is refused with 409 `conflict` and
+  `details.existing` (the parent-equal case stays the 200 no-op).
+- An archived skill is invisible to every key caller (agents and user keys):
+  its API reads answer 404 and it is absent from discovery and MCP. People on
+  a browser session can still open it directly; only admins list archived
+  skills. Archiving is how an Admin takes a skill away from agents.
+- The hub's own publish (the bootstrap skill) is a caller of kind `system`,
+  which request authentication never produces; the reserved-name exception
+  keys on that kind, not on a subject string.

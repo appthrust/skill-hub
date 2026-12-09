@@ -42,6 +42,9 @@ const (
 	KindPerson = "person"
 	KindAgent  = "agent"
 	KindFeed   = "feed"
+	// KindSystem is the hub itself (bootstrap publish). Request authentication
+	// never produces it; only server startup constructs such a Caller.
+	KindSystem = "system"
 )
 
 // Person is an actor snapshot: a person (Sub is the OIDC subject), an agent
