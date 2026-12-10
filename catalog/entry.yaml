@@ -36,10 +36,9 @@ spec:
       version: v1
     id: web
   - defaultValues:
-      provider: CNPG
-      storageSize: 5Gi
+      provider: Neon
     definitionRef:
-      name: postgresql
+      name: postgresql-neon
       version: v1
     id: database
   connections:

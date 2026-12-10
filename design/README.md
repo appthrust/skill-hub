@@ -171,7 +171,8 @@ their own skill. An unregistered external key is refused everywhere except
 Tracker's entry with these differences: `metadata.name: skill-hub`;
 `display { title: Skill Hub, category: develop, iconRef: { name: terminal } }`;
 `publish.hostnameLabel: skill-hub`; `releaseIdentityEnvPrefix: SKILL_HUB`;
-`publicURLEnv: SKILL_HUB_PUBLIC_URL`; `postgresql` `storageSize: 5Gi`;
+`publicURLEnv: SKILL_HUB_PUBLIC_URL`; the database slot is `postgresql-neon`
+(`provider: Neon`; see "Owner decisions");
 dependency `directory` with `installPolicy: Manual`
 (`SKILL_HUB_DIRECTORY_URL` / `_PUBLIC_URL`); and
 
@@ -450,3 +451,12 @@ Recorded when the shared contracts were written; the contract files win.
 - The hub's own publish (the bootstrap skill) is a caller of kind `system`,
   which request authentication never produces; the reserved-name exception
   keys on that kind, not on a subject string.
+- 2026-12-10: **the database is Neon** (`postgresql-neon` slot, the same
+  definition a Neon application stack gets). The Project's database policy
+  supplies the runtime class and the logical storage limit; an estate whose
+  policy does not offer Neon refuses the install (`ProviderNotOffered`). The
+  store needs nothing Neon-specific: it uses plain transactions and one
+  transaction-scoped advisory lock for migrations, and `database/sql`
+  reconnects after a compute suspend. Skill Hub is the first catalog entry on
+  Neon, so the install path is proven on a development estate before a
+  production one.
