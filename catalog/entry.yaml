@@ -26,7 +26,6 @@ spec:
       maxTTL: 8760h0m0s
   components:
   - defaultValues:
-      internalService: true
       livenessProbePath: /healthz
       minScale: 1
       port: 8080
